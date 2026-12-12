@@ -54,7 +54,7 @@ for pos, tt, val in PythonLexer().get_tokens_unprocessed(FINAL):
 
 # ---- timeline of states ----
 states = []          # (t, dict)
-cur = dict(text="", saved=True, term=False, tlines=(), tinput="", tcursor=False, toast="", card="intro")
+cur = dict(text="", saved=True, term=False, tlines=(), tinput="", tcursor=False, toast="", card=None)
 t = 0.0
 def push(dt=0.0, **kw):
     global t
@@ -69,12 +69,12 @@ def kdelay(ch, prev):
     elif ch.isdigit(): d = random.lognormvariate(-1.70, 0.30)
     else: d = random.lognormvariate(-1.55, 0.35)
     if prev == " " and random.random() < 0.04: d += random.uniform(0.4, 1.1)   # brief hesitation between words
-    return min(d * 0.8, 1.3)
+    return min(d * 1.05, 1.8)
 
 NEAR = {c: n for c, n in zip("abcdefghijklmnopqrstuvwxyz", ["s", "v", "x", "s", "r", "g", "h", "j", "o", "k", "l", "k", "n",
                                                                  "m", "p", "o", "w", "t", "d", "r", "y", "c", "e", "z", "u", "x"])}
 
-push(0, card="intro"); push(4.5, card=None)
+push(0, card=None)
 push(1.2, saved=False)
 lines = FINAL.split("\n")[:-1]
 text = ""
@@ -135,8 +135,6 @@ for k, l in enumerate(LOG_LINES):
     push(gap, tlines=out)
 push(0.3, tlines=out + ("",), tinput="", tcursor=True)
 push(5.0)
-push(0, card="outro")
-push(5.0)
 END = t
 
 # ---- static chrome ----
@@ -164,10 +162,6 @@ def base_image():
         d.ellipse([14 + k * 20, 11, 26 + k * 20, 23], fill=c)
     title = "models.py — ToadWatch_PR"
     d.text(((W - d.textlength(title, font=f_ui)) / 2, 9), title, font=f_ui, fill="#CCCCCC")
-    badge = "REPLAY  ·  reconstructed from committed code, not a live recording"
-    bw = d.textlength(badge, font=f_ui_b) + 24
-    d.rounded_rectangle([W - bw - 12, 6, W - 12, 28], radius=5, fill="#5A1E1E", outline="#D55E00")
-    d.text((W - bw, 10), badge, font=f_ui_b, fill="#FFD7C2")
     d.rectangle([0, TITLE_H, SIDE_W, H - STAT_H], fill=SIDE)
     y = TITLE_H + 10
     for name, depth, kind in TREE:
