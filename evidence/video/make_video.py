@@ -171,6 +171,23 @@ TREE = [("EXPLORER", 0, "hdr"), ("TOADWATCH_PR", 0, "root"),
                                     "splitting.py", "stats.py", "workflow.py"]],
         ("pytest.ini", 1, "file"), ("README.md", 1, "file"), ("requirements.txt", 1, "file")]
 
+
+def python_icon(size=16, colour="#519ABA", bg=None):
+    """VS Code (Seti theme) Python file icon: the two-snake Python logo in blue."""
+    S = 8                                  # supersample, then shrink for smooth edges
+    u = size * S / 24
+    im = Image.new("RGBA", (size * S, size * S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    R = lambda x0, y0, x1, y1: d.rounded_rectangle([x0 * u, y0 * u, x1 * u, y1 * u], radius=2.6 * u, fill=colour)
+    R(6.5, 0.5, 17.5, 8.5); R(0.5, 6.5, 11.0, 14.3)          # upper snake: head + body
+    R(6.5, 15.5, 17.5, 23.5); R(13.0, 9.7, 23.5, 17.5)        # lower snake (same shape turned 180 degrees)
+    for cx, cy in ((9.3, 3.4), (14.7, 20.6)):                 # eyes
+        d.ellipse([(cx - 1.15) * u, (cy - 1.15) * u, (cx + 1.15) * u, (cy + 1.15) * u], fill=(0, 0, 0, 0))
+    return im.resize((size, size), Image.LANCZOS)
+
+PY_ICON = python_icon(16)
+PY_ICON_S = python_icon(14)
+
 def base_image():
     im = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(im)
@@ -192,17 +209,23 @@ def base_image():
         elif kind in ("open", "root"):
             d.text((x - 1, y - 1), "⌄", font=f_ui, fill="#C5C5C5")
         else:
-            d.text((x + 2, y + 1), "py" if name.endswith(".py") else "··", font=f_ui_s,
-                   fill="#E5C07B" if name.endswith(".py") else "#888888")
+            if name.endswith(".py"):
+                im.paste(PY_ICON, (int(x + 1), int(y + 2)), PY_ICON)
+            else:
+                d.text((x + 2, y + 1), "··", font=f_ui_s, fill="#888888")
         d.text((x + 22, y), name, font=f_ui_b if kind == "root" else f_ui,
                fill="#FFFFFF" if name == "models.py" else "#CCCCCC")
         y += 23
     d.rectangle([SIDE_W, TITLE_H, W, TITLE_H + TAB_H], fill=TABBAR)
     d.rectangle([SIDE_W, TITLE_H, SIDE_W + 170, TITLE_H + TAB_H], fill=BG)
     d.rectangle([SIDE_W, TITLE_H, SIDE_W + 170, TITLE_H + 1], fill="#007ACC")
-    d.text((SIDE_W + 16, TITLE_H + 12), "py", font=f_ui_s, fill="#E5C07B")
+    im.paste(PY_ICON, (SIDE_W + 16, TITLE_H + 11), PY_ICON)
     d.text((SIDE_W + 40, TITLE_H + 11), "models.py", font=f_ui, fill="#FFFFFF")
-    d.text((ED_X + 20, TITLE_H + TAB_H + 4), "toadwatch  ›  models.py", font=f_ui_s, fill="#A0A0A0")
+    crumb = "toadwatch  ›  "
+    d.text((ED_X + 20, TITLE_H + TAB_H + 4), crumb, font=f_ui_s, fill="#A0A0A0")
+    cx = int(ED_X + 20 + d.textlength(crumb, font=f_ui_s))
+    im.paste(PY_ICON_S, (cx, TITLE_H + TAB_H + 5), PY_ICON_S)
+    d.text((cx + 19, TITLE_H + TAB_H + 4), "models.py", font=f_ui_s, fill="#A0A0A0")
     return im
 
 BASE = base_image()
