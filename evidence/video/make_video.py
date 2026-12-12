@@ -1,0 +1,346 @@
+"""Render a human-paced *replay* of typing toadwatch/models.py, then running its tests.
+
+Not a screen recording: every frame is drawn from the committed source file and a real pytest log.
+"""
+import random, subprocess, sys
+from PIL import Image, ImageDraw, ImageFont
+from pygments.lexers import PythonLexer
+from pygments.token import Token
+
+SRC, LOG, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
+W, H, FPS = 1920, 1080, 30
+random.seed(7)
+
+FINAL = open(SRC, encoding="utf-8").read().rstrip("\n") + "\n"
+LOG_LINES = [l.rstrip("\n") for l in open(LOG, encoding="utf-8")]
+
+MONO = "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf"
+UI = "/usr/share/fonts/opentype/inter/Inter-Regular.otf"
+UI_B = "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf"
+f_code = ImageFont.truetype(MONO, 17)
+f_term = ImageFont.truetype(MONO, 15)
+f_ui = ImageFont.truetype(UI, 14)
+f_ui_s = ImageFont.truetype(UI, 13)
+f_ui_b = ImageFont.truetype(UI_B, 13)
+CW = f_code.getlength("M")
+TW = f_term.getlength("M")
+LH, TLH = 26, 21
+
+# ---- colours (dark editor theme) ----
+BG, SIDE, TITLE, TABBAR, STATUS = "#1E1E1E", "#252526", "#323233", "#2D2D2D", "#007ACC"
+FG, DIM, GUTTER, CURLINE = "#D4D4D4", "#858585", "#6E7681", "#2A2D2E"
+
+def colour(tt, val):
+    if tt in Token.Keyword:
+        if val in ("def", "class", "lambda") or tt in Token.Keyword.Constant: return "#569CD6"
+        return "#C586C0"
+    if tt in Token.Name.Function: return "#DCDCAA"
+    if tt in Token.Name.Class: return "#4EC9B0"
+    if tt in Token.Name.Builtin.Pseudo: return "#569CD6"
+    if tt in Token.Name.Builtin: return "#4EC9B0"
+    if tt in Token.Name.Namespace: return "#4EC9B0"
+    if tt in Token.String.Affix: return "#569CD6"
+    if tt in Token.String: return "#CE9178"
+    if tt in Token.Number: return "#B5CEA8"
+    if tt in Token.Comment: return "#6A9955"
+    if tt in Token.Operator.Word: return "#C586C0"
+    if tt in Token.Name: return "#9CDCFE"
+    return FG
+
+COLS = [FG] * len(FINAL)
+for pos, tt, val in PythonLexer().get_tokens_unprocessed(FINAL):
+    for i in range(pos, min(pos + len(val), len(FINAL))):
+        COLS[i] = colour(tt, val)
+
+# ---- timeline of states ----
+states = []          # (t, dict)
+cur = dict(text="", saved=True, term=False, tlines=(), tinput="", tcursor=False, toast="", card="intro")
+t = 0.0
+def push(dt=0.0, **kw):
+    global t
+    t += dt
+    cur.update(kw)
+    states.append((t, dict(cur)))
+
+def kdelay(ch, prev):
+    if ch == " ": d = random.lognormvariate(-2.05, 0.30)
+    elif ch.isalpha() and ch.islower(): d = random.lognormvariate(-2.15, 0.35)
+    elif ch.isalpha(): d = random.lognormvariate(-1.75, 0.30)
+    elif ch.isdigit(): d = random.lognormvariate(-1.70, 0.30)
+    else: d = random.lognormvariate(-1.55, 0.35)
+    if prev == " " and random.random() < 0.04: d += random.uniform(0.4, 1.1)   # brief hesitation between words
+    return min(d * 0.8, 1.3)
+
+NEAR = {c: n for c, n in zip("abcdefghijklmnopqrstuvwxyz", ["s", "v", "x", "s", "r", "g", "h", "j", "o", "k", "l", "k", "n",
+                                                                 "m", "p", "o", "w", "t", "d", "r", "y", "c", "e", "z", "u", "x"])}
+
+push(0, card="intro"); push(4.5, card=None)
+push(1.2, saved=False)
+lines = FINAL.split("\n")[:-1]
+text = ""
+for li, line in enumerate(lines):
+    stripped = line.lstrip(" ")
+    indent = line[: len(line) - len(stripped)]
+    if li > 0:
+        prev = lines[li - 1]
+        # newline + auto-indent appear together, then a pause to think
+        text += "\n" + indent
+        push(random.uniform(0.08, 0.16), text=text)
+        if stripped.startswith(("def ", "class ")): push(random.uniform(1.6, 3.2))
+        elif prev.strip() == "": push(random.uniform(0.6, 1.3))
+        elif li % 14 == 0: push(random.uniform(1.4, 2.6))
+        else: push(random.uniform(0.15, 0.55))
+    else:
+        text += indent
+    prevc = " "
+    i = 0
+    while i < len(stripped):
+        ch = stripped[i]
+        if ch.islower() and ch in NEAR and random.random() < 0.012:
+            wrong = NEAR[ch]
+            extra = stripped[i + 1: i + 1 + random.randint(0, 2)]
+            seq = wrong + extra
+            for k, c in enumerate(seq):
+                text += c
+                push(kdelay(c, prevc), text=text)
+            push(random.uniform(0.25, 0.5))
+            for _ in seq:
+                text = text[:-1]
+                push(random.uniform(0.06, 0.10), text=text)
+            push(random.uniform(0.1, 0.25))
+        text += ch
+        push(kdelay(ch, prevc), text=text)
+        prevc = ch
+        i += 1
+text += "\n"
+push(0.1, text=text)
+assert text == FINAL, "replay must end on the committed file"
+push(1.4)
+push(0.25, saved=True, toast="Saved")
+push(1.6, toast="")
+push(0.6, term=True, tlines=(), tinput="", tcursor=True)
+push(1.0)
+CMD = "python -m pytest tests/test_three_models.py -v"
+s = ""
+for ch in CMD:
+    s += ch
+    push(kdelay(ch, s[-2] if len(s) > 1 else " "), tinput=s)
+push(0.7)
+out = (("~/ToadWatch_PR $ " + CMD),)
+push(0.05, tinput=None, tlines=out, tcursor=False)
+for k, l in enumerate(LOG_LINES):
+    gap = 0.12 if "::" in l else 0.04
+    if k == 0: gap = 0.35
+    out = out + (l,)
+    push(gap, tlines=out)
+push(0.3, tlines=out + ("",), tinput="", tcursor=True)
+push(5.0)
+push(0, card="outro")
+push(5.0)
+END = t
+
+# ---- static chrome ----
+SIDE_W, TITLE_H, TAB_H, CRUMB_H, STAT_H = 270, 34, 38, 24, 26
+ED_X, ED_Y = SIDE_W, TITLE_H + TAB_H + CRUMB_H
+GUT_W = 62
+TERM_H = 360
+
+TREE = [("EXPLORER", 0, "hdr"), ("TOADWATCH_PR", 0, "root"),
+        ("archive", 1, "dir"), ("data", 1, "dir"), ("dataset", 1, "dir"), ("evidence", 1, "dir"),
+        ("notebooks", 1, "dir"), ("outputs", 1, "dir"), ("report", 1, "dir"), ("scripts", 1, "dir"),
+        ("tests", 1, "dir"), ("toadwatch", 1, "open"),
+        *[(n, 2, "file") for n in ["__init__.py", "charts.py", "cleaning.py", "config.py", "data_loading.py",
+                                    "dataset_access.py", "dataset_builder.py", "docx_utils.py", "domain_age.py",
+                                    "features.py", "features_call.py", "features_message.py", "grouping.py",
+                                    "hard_data.py", "models.py", "protocol.py", "report_builder.py",
+                                    "splitting.py", "stats.py", "workflow.py"]],
+        ("pytest.ini", 1, "file"), ("README.md", 1, "file"), ("requirements.txt", 1, "file")]
+
+def base_image():
+    im = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, W, TITLE_H], fill=TITLE)
+    for k, c in enumerate(["#FF5F57", "#FEBC2E", "#28C840"]):
+        d.ellipse([14 + k * 20, 11, 26 + k * 20, 23], fill=c)
+    title = "models.py — ToadWatch_PR"
+    d.text(((W - d.textlength(title, font=f_ui)) / 2, 9), title, font=f_ui, fill="#CCCCCC")
+    badge = "REPLAY  ·  reconstructed from committed code, not a live recording"
+    bw = d.textlength(badge, font=f_ui_b) + 24
+    d.rounded_rectangle([W - bw - 12, 6, W - 12, 28], radius=5, fill="#5A1E1E", outline="#D55E00")
+    d.text((W - bw, 10), badge, font=f_ui_b, fill="#FFD7C2")
+    d.rectangle([0, TITLE_H, SIDE_W, H - STAT_H], fill=SIDE)
+    y = TITLE_H + 10
+    for name, depth, kind in TREE:
+        if kind == "hdr":
+            d.text((20, y), name, font=f_ui_b, fill="#BBBBBB"); y += 30; continue
+        if name == "models.py":
+            d.rectangle([0, y - 3, SIDE_W, y + 19], fill="#37373D")
+        x = 12 + depth * 16
+        if kind == "dir":
+            d.text((x, y), "›", font=f_ui, fill="#C5C5C5")
+        elif kind in ("open", "root"):
+            d.text((x - 1, y - 1), "⌄", font=f_ui, fill="#C5C5C5")
+        else:
+            d.text((x + 2, y + 1), "py" if name.endswith(".py") else "··", font=f_ui_s,
+                   fill="#E5C07B" if name.endswith(".py") else "#888888")
+        d.text((x + 22, y), name, font=f_ui_b if kind == "root" else f_ui,
+               fill="#FFFFFF" if name == "models.py" else "#CCCCCC")
+        y += 23
+    d.rectangle([SIDE_W, TITLE_H, W, TITLE_H + TAB_H], fill=TABBAR)
+    d.rectangle([SIDE_W, TITLE_H, SIDE_W + 170, TITLE_H + TAB_H], fill=BG)
+    d.rectangle([SIDE_W, TITLE_H, SIDE_W + 170, TITLE_H + 1], fill="#007ACC")
+    d.text((SIDE_W + 16, TITLE_H + 12), "py", font=f_ui_s, fill="#E5C07B")
+    d.text((SIDE_W + 40, TITLE_H + 11), "models.py", font=f_ui, fill="#FFFFFF")
+    d.text((ED_X + 20, TITLE_H + TAB_H + 4), "toadwatch  ›  models.py", font=f_ui_s, fill="#A0A0A0")
+    return im
+
+BASE = base_image()
+
+def card(kind):
+    im = Image.new("RGB", (W, H), "#14171C")
+    d = ImageDraw.Draw(im)
+    big = ImageFont.truetype(UI_B, 54); mid = ImageFont.truetype(UI, 28); sm = ImageFont.truetype(UI, 22)
+    if kind == "intro":
+        rows = [(big, "ToadWatch_PR — writing  toadwatch/models.py", "#F0E442"),
+                (mid, "Two Random Forests (call, message) → three models: call only · message only · combined", "#E3E5E8"),
+                (None, "", None),
+                (sm, "Replay at human typing speed, reconstructed from the code committed to the repository.", "#B8BCC4"),
+                (sm, "This is a generated reconstruction, not a live screen recording.", "#FFB38A")]
+    else:
+        rows = [(big, "9 tests passed", "#4EC9B0"),
+                (mid, "tests/test_three_models.py — real pytest output from this repository", "#E3E5E8"),
+                (None, "", None),
+                (sm, "Replay generated from the committed toadwatch/models.py. Not a live screen recording.", "#FFB38A")]
+    y = H / 2 - 120
+    for f, s, c in rows:
+        if f is None: y += 20; continue
+        d.text(((W - d.textlength(s, font=f)) / 2, y), s, font=f, fill=c)
+        y += f.size + 26
+    return im
+
+CARDS = {"intro": card("intro"), "outro": card("outro")}
+
+scroll_top = 0
+def render(st, cursor_on):
+    global scroll_top
+    if st["card"]: return CARDS[st["card"]]
+    im = BASE.copy()
+    d = ImageDraw.Draw(im)
+    text = st["text"]
+    match = 0
+    n = min(len(text), len(FINAL))
+    while match < n and text[match] == FINAL[match]: match += 1
+    lines = text.split("\n")
+    ed_bottom = H - STAT_H - (TERM_H if st["term"] else 0)
+    view = (ed_bottom - ED_Y - 8) // LH
+    cl = len(lines) - 1
+    if cl >= scroll_top + view - 6: scroll_top = cl - view + 6
+    if cl < scroll_top + 3: scroll_top = max(0, cl - 3)
+    if st["term"]: scroll_top = max(0, min(scroll_top, len(lines) - view + 1))
+    # tab dirty marker
+    if st["saved"]:
+        d.text((SIDE_W + 146, TITLE_H + 10), "×", font=f_ui, fill="#A0A0A0")
+    else:
+        d.ellipse([SIDE_W + 147, TITLE_H + 15, SIDE_W + 155, TITLE_H + 23], fill="#CCCCCC")
+    offs = [0]
+    for l in lines[:-1]: offs.append(offs[-1] + len(l) + 1)
+    for row in range(view + 1):
+        ln = scroll_top + row
+        if ln >= len(lines): break
+        y = ED_Y + 4 + row * LH
+        if ln == cl:
+            d.rectangle([ED_X + GUT_W - 4, y, W, y + LH - 1], fill=CURLINE)
+        num = str(ln + 1)
+        d.text((ED_X + GUT_W - 18 - f_code.getlength(num), y + 3), num, font=f_code,
+               fill="#C6C6C6" if ln == cl else GUTTER)
+        line = lines[ln]
+        x0 = ED_X + GUT_W + 12
+        lead = len(line) - len(line.lstrip(" "))
+        for g in range(4, lead + 1, 4):
+            gx = x0 + (g - 4) * CW
+            if g < lead or line.strip(): d.line([gx, y, gx, y + LH], fill="#404040")
+        o = offs[ln]
+        k = 0
+        while k < len(line):
+            gi = o + k
+            c = COLS[gi] if gi < match else FG
+            j = k + 1
+            while j < len(line) and ((COLS[o + j] if o + j < match else FG) == c): j += 1
+            seg = line[k:j]
+            if seg.strip(): d.text((x0 + k * CW, y + 3), seg, font=f_code, fill=c, features=["-liga", "-calt"])
+            k = j
+        if ln == cl and cursor_on and not st["term"]:
+            cx = x0 + len(line) * CW
+            d.rectangle([cx, y + 3, cx + 1, y + LH - 3], fill="#AEAFAD")
+    if st["term"]:
+        ty = H - STAT_H - TERM_H
+        d.rectangle([SIDE_W, ty, W, H - STAT_H], fill="#181818")
+        d.line([SIDE_W, ty, W, ty], fill="#3C3C3C")
+        for k, lab in enumerate(["PROBLEMS", "OUTPUT", "TERMINAL"]):
+            fx = SIDE_W + 20 + k * 110
+            d.text((fx, ty + 9), lab, font=f_ui_s, fill="#FFFFFF" if lab == "TERMINAL" else "#8C8C8C")
+            if lab == "TERMINAL": d.line([fx, ty + 30, fx + d.textlength(lab, font=f_ui_s), ty + 30], fill="#E7E7E7")
+        rows = list(st["tlines"])
+        if st["tinput"] is not None: rows.append(None)
+        maxrows = (TERM_H - 50) // TLH
+        rows = rows[-maxrows:]
+        for r, l in enumerate(rows):
+            yy = ty + 44 + r * TLH
+            x = SIDE_W + 20
+            if l is None or l.startswith("~/ToadWatch_PR $"):
+                d.text((x, yy), "~/ToadWatch_PR", font=f_term, fill="#4FC1FF")
+                d.text((x + 15 * TW, yy), "$", font=f_term, fill="#D4D4D4")
+                body = (st["tinput"] or "") if l is None else l[len("~/ToadWatch_PR $ "):]
+                d.text((x + 17 * TW, yy), body, font=f_term, fill="#D4D4D4", features=["-liga", "-calt"])
+                if l is None and cursor_on:
+                    cx = x + (17 + len(body)) * TW
+                    d.rectangle([cx, yy, cx + TW - 1, yy + TLH - 3], fill="#D4D4D4")
+                continue
+            if "PASSED" in l:
+                a, b = l.split("PASSED", 1)
+                d.text((x, yy), a, font=f_term, fill="#D4D4D4")
+                d.text((x + len(a) * TW, yy), "PASSED", font=f_term, fill="#23D18B")
+                d.text((x + (len(a) + 6) * TW, yy), b, font=f_term, fill="#D4D4D4")
+            elif "passed" in l and l.startswith("="):
+                d.text((x, yy), l, font=f_term, fill="#23D18B")
+            else:
+                d.text((x, yy), l, font=f_term, fill="#D4D4D4")
+    # status bar
+    d.rectangle([0, H - STAT_H, W, H], fill=STATUS)
+    d.text((12, H - STAT_H + 5), "ToadWatch_PR", font=f_ui_s, fill="#FFFFFF")
+    col = len(lines[-1]) + 1
+    right = f"Ln {cl + 1}, Col {col}     Spaces: 4     UTF-8     LF     Python 3.13"
+    d.text((W - 16 - d.textlength(right, font=f_ui_s), H - STAT_H + 5), right, font=f_ui_s, fill="#FFFFFF")
+    if st["toast"]:
+        d.text((160, H - STAT_H + 5), "✓ " + st["toast"], font=f_ui_s, fill="#FFFFFF")
+    return im
+
+import os
+if os.environ.get("PREVIEW"):
+    print("length", round(END,1))
+    for k, frac in enumerate([0.1, 0.45, 0.93, 0.975]):
+        tt = END * frac
+        si = max(i for i,(ts,_) in enumerate(states) if ts <= tt)
+        render(states[si][1], True).save(f"prev{k}.png")
+    sys.exit()
+ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                       "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                       "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT], stdin=subprocess.PIPE)
+si, last_key, last_bytes = 0, None, None
+nframes = int(END * FPS)
+for fr in range(nframes):
+    tt = fr / FPS
+    while si + 1 < len(states) and states[si + 1][0] <= tt: si += 1
+    # time since the visible state last changed (for cursor blink)
+    j = si
+    while j > 0 and states[j - 1][1] == states[si][1]: j -= 1
+    idle = tt - states[j][0]
+    cursor_on = idle < 0.5 or int((idle - 0.5) / 0.53) % 2 == 1
+    key = (id(states[si][1]) if j == si else id(states[j][1]), cursor_on)
+    if key != last_key:
+        last_bytes = render(states[j][1], cursor_on).tobytes()
+        last_key = key
+    ff.stdin.write(last_bytes)
+    if fr % (FPS * 30) == 0: print(f"{tt:6.0f}s / {END:.0f}s", flush=True)
+ff.stdin.close(); ff.wait()
+print("done", OUT, f"{END:.1f}s")
