@@ -78,6 +78,18 @@ push(0, card=None)
 push(1.2, saved=False)
 lines = FINAL.split("\n")[:-1]
 text = ""
+burst = [0, random.randint(25, 90)]       # chars typed since the last break, and the length of this burst
+
+def think(kind=None):
+    """A break in typing: mostly short, sometimes medium, now and then long."""
+    r = random.random()
+    if kind == "long" or r < 0.07: d = random.uniform(6.0, 12.0)
+    elif r < 0.32: d = random.uniform(2.5, 5.0)
+    else: d = random.uniform(0.8, 2.2)
+    push(d)
+    burst[0], burst[1] = 0, random.randint(25, 90)
+
+next_long = random.randint(7, 13)
 for li, line in enumerate(lines):
     stripped = line.lstrip(" ")
     indent = line[: len(line) - len(stripped)]
@@ -86,10 +98,12 @@ for li, line in enumerate(lines):
         # newline + auto-indent appear together, then a pause to think
         text += "\n" + indent
         push(random.uniform(0.08, 0.16), text=text)
-        if stripped.startswith(("def ", "class ")): push(random.uniform(1.6, 3.2))
-        elif prev.strip() == "": push(random.uniform(0.6, 1.3))
-        elif li % 14 == 0: push(random.uniform(1.4, 2.6))
-        else: push(random.uniform(0.15, 0.55))
+        if li >= next_long:
+            think("long"); next_long = li + random.randint(7, 13)
+        elif stripped.startswith(("def ", "class ")): push(random.uniform(2.5, 6.0)); burst[0] = 0
+        elif prev.strip() == "": push(random.uniform(1.0, 3.0)); burst[0] = 0
+        elif random.random() < 0.35: think()
+        else: push(random.uniform(0.3, 0.9))
     else:
         text += indent
     prevc = " "
@@ -108,8 +122,11 @@ for li, line in enumerate(lines):
                 text = text[:-1]
                 push(random.uniform(0.06, 0.10), text=text)
             push(random.uniform(0.1, 0.25))
+        if burst[0] >= burst[1] and prevc in " ,(.:=[{":
+            think()
         text += ch
         push(kdelay(ch, prevc), text=text)
+        burst[0] += 1
         prevc = ch
         i += 1
 text += "\n"
