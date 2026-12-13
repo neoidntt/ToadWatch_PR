@@ -74,10 +74,19 @@ def kdelay(ch, prev):
 NEAR = {c: n for c, n in zip("abcdefghijklmnopqrstuvwxyz", ["s", "v", "x", "s", "r", "g", "h", "j", "o", "k", "l", "k", "n",
                                                                  "m", "p", "o", "w", "t", "d", "r", "y", "c", "e", "z", "u", "x"])}
 
-push(0, card=None)
+VIEW = (1080 - 26 - (34 + 38 + 24) - 8) // 26      # editor rows visible (terminal closed)
+
+def auto_top(prev, cl, view=VIEW):
+    """Same scrolling rule the editor uses while you type (keeps the cursor line in view)."""
+    if cl >= prev + view - 6: prev = cl - view + 6
+    if cl < prev + 3: prev = max(0, cl - 3)
+    return prev
+
+push(0, card=None, cpos=None, view=None)
 push(1.2, saved=False)
 lines = FINAL.split("\n")[:-1]
 text = ""
+atop = 0
 burst = [0, random.randint(25, 90)]       # chars typed since the last break, and the length of this burst
 
 def think(kind=None):
@@ -89,6 +98,64 @@ def think(kind=None):
     push(d)
     burst[0], burst[1] = 0, random.randint(25, 90)
 
+def scroll_to(frm, to):
+    """Mouse-wheel scroll: 3 lines per notch, notches in small bursts."""
+    step = 3 if to > frm else -3
+    pos, notches = frm, 0
+    while pos != to:
+        pos = to if abs(to - pos) <= 3 else pos + step
+        push(random.uniform(0.05, 0.10), view=pos)
+        notches += 1
+        if notches % random.randint(2, 5) == 0 and pos != to: push(random.uniform(0.3, 0.9))
+    return pos
+
+def letter_positions(line):
+    st = line.lstrip(" ")
+    off = len(line) - len(st)
+    return [off + k for k, c in enumerate(st) if c.islower() and c in NEAR and k > 2]
+
+# mistakes left in a line and only found later, when scrolling back up to re-read
+eligible = [li for li in range(6, len(lines) - 12) if len(letter_positions(lines[li])) > 6]
+plants = {}                                # line -> column of the wrong letter
+for li in sorted(random.sample(eligible, 3)):
+    plants[li] = random.choice(letter_positions(lines[li]))
+plant_idx = {}                             # line -> index in text of the wrong letter
+fix_at = {}                                # line where the review happens -> planted line it repairs
+for li in plants:
+    k = min(li + random.randint(6, 12), len(lines) - 1)
+    while k in fix_at: k += 1
+    fix_at[k] = li
+reviews = set(random.sample([k for k in range(30, len(lines) - 1) if k not in fix_at], 4))   # read-back only
+
+def review(fix_line=None):
+    """Scroll up to re-read earlier code, maybe fix a mistake there, then scroll back down to keep going."""
+    global text
+    push(random.uniform(0.6, 1.4))
+    if fix_line is not None:
+        target = max(0, fix_line - random.randint(4, 10))
+    else:
+        target = max(0, len(text.split("\n")) - 1 - random.randint(14, 30))
+    pos = scroll_to(atop, min(target, atop)) if target < atop else atop
+    push(random.uniform(2.5, 6.0), view=pos)                                 # reading
+    if fix_line is None and pos > 0 and random.random() < 0.6:               # read a bit further up, then pause again
+        pos = scroll_to(pos, max(0, pos - random.choice([3, 6, 9])))
+        push(random.uniform(2.0, 5.0))
+    if fix_line is not None:
+        idx = plant_idx.pop(fix_line)
+        push(random.uniform(0.8, 1.6))                                       # spots it
+        push(0.0, cpos=idx + 1)                                              # click just after the wrong letter
+        push(random.uniform(0.4, 0.8))
+        text = text[:idx] + text[idx + 1:]
+        push(random.uniform(0.1, 0.2), text=text, cpos=idx)                  # backspace
+        text = text[:idx] + FINAL[idx] + text[idx:]
+        push(kdelay(FINAL[idx], " "), text=text, cpos=idx + 1)              # right letter
+        push(random.uniform(1.0, 2.2))
+    if pos != atop:
+        scroll_to(pos, atop)
+    push(random.uniform(0.3, 0.7), cpos=None, view=None)                     # click back at the end of the code
+    push(random.uniform(0.6, 1.4))
+    burst[0] = 0
+
 next_long = random.randint(7, 13)
 for li, line in enumerate(lines):
     stripped = line.lstrip(" ")
@@ -97,8 +164,11 @@ for li, line in enumerate(lines):
         prev = lines[li - 1]
         # newline + auto-indent appear together, then a pause to think
         text += "\n" + indent
+        atop = auto_top(atop, li)
         push(random.uniform(0.08, 0.16), text=text)
-        if li >= next_long:
+        if li in fix_at: review(fix_at[li])
+        elif li in reviews: review()
+        elif li >= next_long:
             think("long"); next_long = li + random.randint(7, 13)
         elif stripped.startswith(("def ", "class ")): push(random.uniform(2.5, 6.0)); burst[0] = 0
         elif prev.strip() == "": push(random.uniform(1.0, 3.0)); burst[0] = 0
@@ -106,29 +176,66 @@ for li, line in enumerate(lines):
         else: push(random.uniform(0.3, 0.9))
     else:
         text += indent
+    # a mistake noticed a few words later in the same line and fixed with the arrow keys
+    late = None
+    lp = [c - len(indent) for c in letter_positions(line)]
+    if li not in plants and len(lp) > 8 and random.random() < 0.12:
+        late = (random.choice(lp[:-4]), random.randint(4, 14))
     prevc = " "
     i = 0
+    wrong_at = None
     while i < len(stripped):
         ch = stripped[i]
-        if ch.islower() and ch in NEAR and random.random() < 0.012:
-            wrong = NEAR[ch]
-            extra = stripped[i + 1: i + 1 + random.randint(0, 2)]
-            seq = wrong + extra
-            for k, c in enumerate(seq):
-                text += c
-                push(kdelay(c, prevc), text=text)
-            push(random.uniform(0.25, 0.5))
-            for _ in seq:
-                text = text[:-1]
-                push(random.uniform(0.06, 0.10), text=text)
-            push(random.uniform(0.1, 0.25))
         if burst[0] >= burst[1] and prevc in " ,(.:=[{":
             think()
+        if li in plants and len(indent) + i == plants[li]:
+            text += NEAR[ch]; plant_idx[li] = len(text) - 1                    # slips through unnoticed for now
+            push(kdelay(ch, prevc), text=text)
+            prevc = ch; i += 1; burst[0] += 1
+            continue
+        if late and i == late[0]:
+            text += NEAR[ch]; wrong_at = len(text) - 1
+            push(kdelay(ch, prevc), text=text)
+            prevc = ch; i += 1; burst[0] += 1
+            continue
+        r = random.random()
+        if ch.islower() and ch in NEAR and r < 0.022:                          # wrong key, seen right away
+            seq = NEAR[ch] + stripped[i + 1: i + 1 + random.randint(0, 2)]
+            for c in seq:
+                text += c
+                push(kdelay(c, prevc), text=text)
+            push(random.uniform(0.3, 0.7))
+            for _ in seq:
+                text = text[:-1]
+                push(random.uniform(0.07, 0.12), text=text)
+            push(random.uniform(0.15, 0.35))
+        elif ch.isalpha() and i + 1 < len(stripped) and stripped[i + 1].isalpha() and stripped[i + 1] != ch and r < 0.03:
+            text += stripped[i + 1] + ch                                       # swapped letters
+            push(kdelay(ch, prevc), text=text[:-1]); push(kdelay(ch, prevc), text=text)
+            push(random.uniform(0.35, 0.8))
+            text = text[:-2]
+            push(0.09, text=text + stripped[i + 1]); push(0.09, text=text)
+            push(random.uniform(0.15, 0.3))
         text += ch
         push(kdelay(ch, prevc), text=text)
         burst[0] += 1
         prevc = ch
         i += 1
+        if wrong_at is not None and (i - late[0] >= late[1] or i == len(stripped)):
+            push(random.uniform(0.7, 1.6))                                     # notices the mistake
+            c = len(text)
+            while c > wrong_at + 1:                                            # left arrow back to it
+                c -= 1
+                push(random.uniform(0.05, 0.09), cpos=c)
+            push(random.uniform(0.2, 0.45))
+            text = text[:wrong_at] + text[wrong_at + 1:]
+            push(random.uniform(0.1, 0.2), text=text, cpos=wrong_at)
+            text = text[:wrong_at] + FINAL[wrong_at] + text[wrong_at:]
+            push(kdelay(FINAL[wrong_at], " "), text=text, cpos=wrong_at + 1)
+            push(random.uniform(0.4, 0.9))
+            push(0.12, cpos=None)                                              # End key, carry on
+            push(random.uniform(0.2, 0.5))
+            wrong_at, late = None, None
 text += "\n"
 push(0.1, text=text)
 assert text == FINAL, "replay must end on the committed file"
@@ -254,6 +361,22 @@ def card(kind):
 
 CARDS = {"intro": card("intro"), "outro": card("outro")}
 
+_align_cache = {}
+def align(text):
+    """Index in FINAL of every char in text (-1 for a wrong char), so mistakes don't spoil the colours around them."""
+    if text in _align_cache: return _align_cache[text]
+    src, i, j, n, m = [], 0, 0, len(text), len(FINAL)
+    while i < n:
+        if j < m and text[i] == FINAL[j]:
+            src.append(j); i += 1; j += 1; continue
+        k = min(20, n - i - 1)
+        if text[i + 1:i + 1 + k] == FINAL[j + 1:j + 1 + k]: src.append(-1); i += 1; j += 1      # wrong letter
+        elif text[i:i + k + 1] == FINAL[j + 1:j + 2 + k]: j += 1                                # letter missing
+        else: src.append(-1); i += 1                                                           # extra letter
+    if len(_align_cache) > 2000: _align_cache.clear()
+    _align_cache[text] = src
+    return src
+
 scroll_top = 0
 def render(st, cursor_on):
     global scroll_top
@@ -261,16 +384,20 @@ def render(st, cursor_on):
     im = BASE.copy()
     d = ImageDraw.Draw(im)
     text = st["text"]
-    match = 0
-    n = min(len(text), len(FINAL))
-    while match < n and text[match] == FINAL[match]: match += 1
+    src = align(text)
     lines = text.split("\n")
     ed_bottom = H - STAT_H - (TERM_H if st["term"] else 0)
     view = (ed_bottom - ED_Y - 8) // LH
-    cl = len(lines) - 1
-    if cl >= scroll_top + view - 6: scroll_top = cl - view + 6
-    if cl < scroll_top + 3: scroll_top = max(0, cl - 3)
-    if st["term"]: scroll_top = max(0, min(scroll_top, len(lines) - view + 1))
+    cpos = len(text) if st.get("cpos") is None else st["cpos"]
+    cl = text.count("\n", 0, cpos)
+    ccol = cpos - (text.rfind("\n", 0, cpos) + 1)
+    if st.get("view") is None:
+        if cl >= scroll_top + view - 6: scroll_top = cl - view + 6
+        if cl < scroll_top + 3: scroll_top = max(0, cl - 3)
+        if st["term"]: scroll_top = max(0, min(scroll_top, len(lines) - view + 1))
+        top = scroll_top
+    else:
+        top = st["view"]
     # tab dirty marker
     if st["saved"]:
         d.text((SIDE_W + 146, TITLE_H + 10), "×", font=f_ui, fill="#A0A0A0")
@@ -279,7 +406,7 @@ def render(st, cursor_on):
     offs = [0]
     for l in lines[:-1]: offs.append(offs[-1] + len(l) + 1)
     for row in range(view + 1):
-        ln = scroll_top + row
+        ln = top + row
         if ln >= len(lines): break
         y = ED_Y + 4 + row * LH
         if ln == cl:
@@ -297,14 +424,14 @@ def render(st, cursor_on):
         k = 0
         while k < len(line):
             gi = o + k
-            c = COLS[gi] if gi < match else FG
+            c = COLS[src[gi]] if src[gi] >= 0 else FG
             j = k + 1
-            while j < len(line) and ((COLS[o + j] if o + j < match else FG) == c): j += 1
+            while j < len(line) and ((COLS[src[o + j]] if src[o + j] >= 0 else FG) == c): j += 1
             seg = line[k:j]
             if seg.strip(): d.text((x0 + k * CW, y + 3), seg, font=f_code, fill=c, features=["-liga", "-calt"])
             k = j
         if ln == cl and cursor_on and not st["term"]:
-            cx = x0 + len(line) * CW
+            cx = x0 + ccol * CW
             d.rectangle([cx, y + 3, cx + 1, y + LH - 3], fill="#AEAFAD")
     if st["term"]:
         ty = H - STAT_H - TERM_H
@@ -342,7 +469,7 @@ def render(st, cursor_on):
     # status bar
     d.rectangle([0, H - STAT_H, W, H], fill=STATUS)
     d.text((12, H - STAT_H + 5), "ToadWatch_PR", font=f_ui_s, fill="#FFFFFF")
-    col = len(lines[-1]) + 1
+    col = ccol + 1
     right = f"Ln {cl + 1}, Col {col}     Spaces: 4     UTF-8     LF     Python 3.13"
     d.text((W - 16 - d.textlength(right, font=f_ui_s), H - STAT_H + 5), right, font=f_ui_s, fill="#FFFFFF")
     if st["toast"]:
